@@ -59,7 +59,7 @@
 * **Фреймворк для бота**: [aiogram 3.x](https://github.com/aiogram/aiogram) (асинхронная архитектура, FSM, фильтры и роутинг)
 * **Сетевой клиент и Web-сервер**: [aiohttp](https://github.com/aio-libs/aiohttp) (асинхронные HTTP-запросы и встроенный healthcheck)
 * **Конфигурация**: [python-dotenv](https://github.com/theskumar/python-dotenv)
-* **Источник данных**: [NASA Open APIs (APOD)](https://api.nasa.gov/)
+* **Источник данных**: [NASA Science APOD API](https://science.nasa.gov/wp-json/wp/v2/apod-basic) — после переезда APOD в сентябре 2026 года. API-ключ не требуется.
 
 ---
 
@@ -106,15 +106,14 @@ cp .env.example .env
 # Telegram Bot Token (получить у @BotFather)
 BOT_TOKEN=1234567890:AAxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
-# NASA API Key (получить на https://api.nasa.gov/ или оставить DEMO_KEY)
-NASA_API_KEY=DEMO_KEY
+# NASA_API_KEY больше не требуется для нового NASA Science APOD API.
 
 # Порт для веб-сервера health-check при деплое в облако (опционально)
 # PORT=8080
 ```
 
 > [!TIP]
-> Ключ `DEMO_KEY` имеет ограничение (30 запросов в час / 50 в день). Рекомендуется бесплатно получить собственный персональный API-ключ на [api.nasa.gov](https://api.nasa.gov/) (до 1000 запросов в час).
+> Если `NASA_API_KEY` уже сохранён на хостинге, его можно оставить: новый клиент его не использует. Ответы NASA проверяются по дате, изображение берётся из `hdurl`, а кнопка «Страница NASA» ведёт на статью `permalink`.
 
 ### 5. Запуск бота
 ```bash
@@ -127,7 +126,7 @@ python bot.py
 
 Бот готов к развертыванию на облачных платформах:
 1. Создайте **Web Service** или **Background Worker** в панели хостинга (например, [Render.com](https://render.com/)).
-2. Добавьте переменные окружения: `BOT_TOKEN`, `NASA_API_KEY`.
+2. Добавьте переменную окружения `BOT_TOKEN`.
 3. При деплое как Web Service хостинг автоматически передает переменную `PORT`. Бот запустит легковесный HTTP-сервер для прохождения проверок доступности (Health Checks) по путям `/` и `/health`.
 4. Команда сборки (Build Command): `pip install -r requirements.txt`
 5. Команда запуска (Start Command): `python bot.py`
@@ -160,4 +159,3 @@ nasa-apod-bot/
 * 🔗 [Официальный архив NASA APOD](https://apod.nasa.gov/apod/)
 * 🚀 [NASA Open API Portal](https://api.nasa.gov/)
 * 🤖 [Документация aiogram 3.x](https://docs.aiogram.dev/)
-

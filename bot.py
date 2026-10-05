@@ -57,7 +57,7 @@ def parse_user_date(text: str) -> date | None:
         "%d/%m/%Y",
         "%d %m %Y",
     ]
-    cleaned = text.strip()
+    cleaned = text.strip().replace(",", ".")
     for fmt in formats:
         try:
             return datetime.strptime(cleaned, fmt).date()
@@ -455,7 +455,7 @@ async def send_apod(
     )
 
     keyboard = get_apod_actions_inline(
-        nasa_url=apod_url,
+        nasa_url=data["page_url"],
         hd_url=hd_url,
         is_random=is_random,
         is_birthday=is_birthday,
@@ -488,7 +488,7 @@ async def send_apod(
         watch_label = get_text("watch_video", lang)
         video_text = (
             f"{caption_full}\n\n"
-            f'{video_label} <a href="{apod_url}">{watch_label}</a>'
+            f'{video_label} <a href="{html.escape(apod_url, quote=True)}">{watch_label}</a>'
         )
         await message.answer(video_text, reply_markup=keyboard)
     else:
