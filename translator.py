@@ -1,79 +1,96 @@
+import asyncio
 import html
 import logging
-# pyrefly: ignore [missing-import]
+import time
+from collections import OrderedDict
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+
 import aiohttp
 
 logger = logging.getLogger(__name__)
-
-# Память для кэширования: {(text, target_lang): translated_text}
-_translation_cache: dict[tuple[str, str], str] = {}
-
-# Заголовки для запроса
-_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/122.0.0.0 Safari/537.36"
-    ),
-    "Accept": "*/*",
-}
+GOOGLE_URL = "https://translate.googleapis.com/translate_a/single"
+CACHE_SIZE = 512
+RETRY_DELAY = 1.0
+_translation_cache: OrderedDict[tuple[str, str], str] = OrderedDict()
+_request_lock = asyncio.Lock()
+_retry_after = 0.0
+_HEADERS = {"User-Agent": "NASA-APOD-Bot", "Accept": "application/json"}
 
 
-async def _translate_google_api(text: str, target_lang: str) -> str | None:
-    """Переводит текст через публичный JSON API Google Translate (client=gtx)."""
-    url = "https://translate.googleapis.com/translate_a/single"
-    params = {
-        "client": "gtx",
-        "sl": "auto",
-        "tl": target_lang,
-        "dt": "t",
-        "q": text,
-    }
+class TranslationUnavailable(RuntimeError):
+    """The caller may show the original, but must label it as untranslated."""
+
+
+def _cooldown_seconds(value: str | None) -> float:
+    try:
+        return max(60.0, float(value))
+    except (TypeError, ValueError):
+        try:
+            until = parsedate_to_datetime(value)
+            return max(60.0, (until - datetime.now(timezone.utc)).total_seconds())
+        except (TypeError, ValueError, OverflowError):
+            return 60.0
+
+
+async def _translate_google_api(text: str, target_lang: str) -> str:
+    global _retry_after
+    params = {"client": "gtx", "sl": "en", "tl": target_lang, "dt": "t", "q": text}
     timeout = aiohttp.ClientTimeout(total=10)
     async with aiohttp.ClientSession(headers=_HEADERS, timeout=timeout) as session:
-        # Для длинных текстов используем POST, чтобы избежать превышения длины URL
-        if len(text) > 500:
-            async with session.post(url, data=params) as resp:
-                if resp.status != 200:
-                    logger.warning("Google Translate API POST returned status %s", resp.status)
-                    return None
-                data = await resp.json()
-        else:
-            async with session.get(url, params=params) as resp:
-                if resp.status != 200:
-                    logger.warning("Google Translate API GET returned status %s", resp.status)
-                    return None
-                data = await resp.json()
+        for attempt in range(2):
+            try:
+                # Use the same form request for titles and descriptions.
+                async with session.post(GOOGLE_URL, data=params) as resp:
+                    if resp.status == 429:
+                        _retry_after = time.monotonic() + _cooldown_seconds(resp.headers.get("Retry-After"))
+                        raise TranslationUnavailable("Google rate limit (HTTP 429)")
+                    if resp.status >= 500 and attempt == 0:
+                        await asyncio.sleep(RETRY_DELAY)
+                        continue
+                    if resp.status != 200:
+                        raise TranslationUnavailable(f"Google HTTP {resp.status}")
+                    data = await resp.json()
+            except (aiohttp.ClientConnectionError, aiohttp.ServerTimeoutError, asyncio.TimeoutError) as exc:
+                if attempt == 0:
+                    await asyncio.sleep(RETRY_DELAY)
+                    continue
+                raise TranslationUnavailable("Google connection timed out or failed") from exc
+            except (aiohttp.ClientError, ValueError) as exc:
+                raise TranslationUnavailable("Invalid response from Google") from exc
 
-        if data and isinstance(data, list) and data[0]:
-            translated_chunks = [chunk[0] for chunk in data[0] if chunk and chunk[0]]
-            translated = "".join(translated_chunks)
-            return html.unescape(translated).strip()
-    return None
+            if not isinstance(data, list) or not data or not isinstance(data[0], list) or not data[0]:
+                raise TranslationUnavailable("Missing translation in Google response")
+            chunks = []
+            for chunk in data[0]:
+                if not isinstance(chunk, list) or not chunk or not isinstance(chunk[0], str):
+                    raise TranslationUnavailable("Incomplete translation in Google response")
+                chunks.append(chunk[0])
+            translated = html.unescape("".join(chunks)).strip()
+            if not translated:
+                raise TranslationUnavailable("Empty translation from Google")
+            return translated
+    raise TranslationUnavailable("Google translation failed")
 
 
 async def translate_text(text: str, target_lang: str = "ru") -> str:
-    """
-    Переводит текст на указанный язык (по умолчанию русский).
-    Если целевой язык 'en' или текст пустой — возвращает исходный текст.
-    Результаты сохраняются в кэш. При ошибке возвращает исходный текст.
-    """
+    """Cache successful translations; report failures instead of hiding them."""
     if not text or not text.strip() or target_lang == "en":
         return text
-
-    clean_text = text.strip()
-    cache_key = (clean_text, target_lang)
-    if cache_key in _translation_cache:
-        return _translation_cache[cache_key]
-
-    try:
-        translated = await _translate_google_api(clean_text, target_lang)
-        if translated:
-            _translation_cache[cache_key] = translated
-            return translated
-    except Exception as e:
-        logger.warning("Ошибка при переводе на '%s': %s", target_lang, e)
-
-    # В случае сбоя возвращаем оригинальный текст
-    return text
-
+    key = (text.strip(), target_lang)
+    # Serialize requests and recheck the cache so simultaneous users share results.
+    async with _request_lock:
+        if key in _translation_cache:
+            _translation_cache.move_to_end(key)
+            return _translation_cache[key]
+        if time.monotonic() < _retry_after:
+            raise TranslationUnavailable("Waiting after Google's rate limit")
+        try:
+            translated = await _translate_google_api(*key)
+        except TranslationUnavailable as exc:
+            logger.warning("Translation to %s unavailable: %s", target_lang, exc)
+            raise
+        _translation_cache[key] = translated
+        if len(_translation_cache) > CACHE_SIZE:
+            _translation_cache.popitem(last=False)
+        return translated

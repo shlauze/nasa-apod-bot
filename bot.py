@@ -37,7 +37,7 @@ from locales import format_date_localized, get_text
 from nasa import MIN_DATE, get_apod
 from states import ApodStates
 from storage import get_user_language, set_user_language
-from translator import translate_text
+from translator import TranslationUnavailable, translate_text
 
 logging.basicConfig(
     level=logging.INFO,
@@ -418,19 +418,28 @@ async def send_apod(
         await status_msg.edit_text(get_text("api_error", lang))
         return
 
+    raw_title = data.get("title", "Untitled")
+    raw_explanation = data.get("explanation", "No description available.")
+    translation_notice = ""
+
+    if lang != "en":
+        async def translate_field(text):
+            try:
+                return await translate_text(text, lang), True
+            except TranslationUnavailable:
+                return text, False
+
+        title_result, explanation_result = await asyncio.gather(
+            translate_field(raw_title), translate_field(raw_explanation),
+        )
+        raw_title, raw_explanation = title_result[0], explanation_result[0]
+        if not (title_result[1] and explanation_result[1]):
+            translation_notice = get_text("translation_unavailable", lang) + "\n\n"
+
     try:
         await status_msg.delete()
     except Exception:
         pass
-
-    raw_title = data.get("title", "Untitled")
-    raw_explanation = data.get("explanation", "No description available.")
-
-    if lang != "en":
-        raw_title, raw_explanation = await asyncio.gather(
-            translate_text(raw_title, lang),
-            translate_text(raw_explanation, lang),
-        )
 
     title = html.escape(raw_title)
     explanation = html.escape(raw_explanation)
@@ -450,6 +459,7 @@ async def send_apod(
     caption_full = (
         f"{header}"
         f"🌌 <b>{title}</b>\n\n"
+        f"{translation_notice}"
         f"{desc_label}\n"
         f"{explanation}"
     )

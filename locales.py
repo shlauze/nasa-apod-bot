@@ -75,6 +75,7 @@ STRINGS = {
         "searching": "🔭 <i>Ищу снимок в архивах NASA...</i>",
         "not_found": "❌ Для этой даты снимок не найден в архиве.",
         "api_error": "⚠️ Произошла ошибка при обращении к NASA API.\nПопробуйте позже.",
+        "translation_unavailable": "⚠️ Перевод временно недоступен: часть текста показана на английском. Попробуйте запросить этот снимок позже.",
         "canceled": "✅ Действие отменено.",
         "unknown_input": (
             "👋 Я не распознал команду или дату.\n\n"
@@ -176,6 +177,7 @@ STRINGS = {
         "searching": "🔭 <i>Searching NASA archives...</i>",
         "not_found": "❌ No APOD found for this date in NASA archives.",
         "api_error": "⚠️ An error occurred while contacting NASA API.\nPlease try again later.",
+        "translation_unavailable": "⚠️ Translation is temporarily unavailable. Some text is shown in English. Please request this picture again later.",
         "canceled": "✅ Action canceled.",
         "unknown_input": (
             "👋 Command or date not recognized.\n\n"
