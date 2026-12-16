@@ -5,3 +5,4 @@ __pycache__/
 .idea/
 .vscode/
 user_settings.json
+user_settings_backup.json
