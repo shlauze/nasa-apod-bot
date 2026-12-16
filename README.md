@@ -1,5 +1,9 @@
 # 🌌 NASA APOD Telegram Bot
 
+[![Open in Telegram](https://img.shields.io/badge/Telegram-Open%20Bot-26A5E4?logo=telegram&logoColor=white)](https://t.me/my_nasa_apod_bot)
+
+**Попробовать бота в Telegram:** [@my_nasa_apod_bot](https://t.me/my_nasa_apod_bot)
+
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![aiogram](https://img.shields.io/badge/aiogram-3.17%2B-2CA5E0.svg?logo=telegram&logoColor=white)](https://github.com/aiogram/aiogram)
 [![aiohttp](https://img.shields.io/badge/aiohttp-3.11%2B-2C5BB4.svg)](https://github.com/aio-libs/aiohttp)
