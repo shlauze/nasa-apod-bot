@@ -3,6 +3,7 @@ import html
 import logging
 import os
 import random
+from time import monotonic
 from datetime import date, datetime
 
 # pyrefly: ignore [missing-import]
@@ -26,6 +27,10 @@ from aiogram.types import (
 )
 
 from config import BOT_TOKEN
+from admin import register_admin
+from analytics import track_apod
+from database import initialize_database, close_database
+from middleware import AnalyticsMiddleware
 from keyboards import (
     get_apod_actions_inline,
     get_cancel_inline,
@@ -46,6 +51,9 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 dp = Dispatcher()
+dp.message.outer_middleware(AnalyticsMiddleware())
+dp.callback_query.outer_middleware(AnalyticsMiddleware())
+register_admin(dp)
 
 
 def parse_user_date(text: str) -> date | None:
@@ -87,17 +95,22 @@ async def set_bot_commands(bot: Bot):
 @dp.message(Command("start"))
 async def start_cmd_handler(message: Message, state: FSMContext):
     await state.clear()
-    lang = get_user_language(
+    lang = await get_user_language(
         message.from_user.id,
         message.from_user.language_code,
     )
     welcome_text = get_text("welcome", lang)
+    if message.chat.type == "private":
+        welcome_text += "\n\n" + (
+            "Настройки и статистика: /privacy" if lang == "ru"
+            else "Settings and analytics: /privacy"
+        )
     await message.answer(welcome_text, reply_markup=get_main_menu_inline(lang))
 
 
 @dp.message(Command("language", "lang"))
 async def language_cmd_handler(message: Message):
-    lang = get_user_language(
+    lang = await get_user_language(
         message.from_user.id,
         message.from_user.language_code,
     )
@@ -109,7 +122,7 @@ async def language_cmd_handler(message: Message):
 
 @dp.message(Command("cancel"))
 async def cancel_cmd_handler(message: Message, state: FSMContext):
-    lang = get_user_language(
+    lang = await get_user_language(
         message.from_user.id,
         message.from_user.language_code,
     )
@@ -144,7 +157,7 @@ async def random_cmd_handler(message: Message, state: FSMContext):
 
 @dp.message(Command("birthday"))
 async def birthday_cmd_handler(message: Message, state: FSMContext):
-    lang = get_user_language(
+    lang = await get_user_language(
         message.from_user.id,
         message.from_user.language_code,
     )
@@ -157,7 +170,7 @@ async def birthday_cmd_handler(message: Message, state: FSMContext):
 
 @dp.message(Command("date"))
 async def date_cmd_handler(message: Message, state: FSMContext):
-    lang = get_user_language(
+    lang = await get_user_language(
         message.from_user.id,
         message.from_user.language_code,
     )
@@ -170,7 +183,7 @@ async def date_cmd_handler(message: Message, state: FSMContext):
 
 @dp.message(Command("about"))
 async def about_cmd_handler(message: Message):
-    lang = get_user_language(
+    lang = await get_user_language(
         message.from_user.id,
         message.from_user.language_code,
     )
@@ -187,7 +200,9 @@ async def about_cmd_handler(message: Message):
 async def language_callback_handler(call: CallbackQuery):
     new_lang = call.data.split(":")[1]
     user_id = call.from_user.id
-    set_user_language(user_id, new_lang)
+    if not await set_user_language(user_id, new_lang):
+        await call.answer("Не удалось сохранить язык / Could not save language", show_alert=True)
+        return
     await call.answer(
         "🇷🇺 Выбран русский язык" if new_lang == "ru" else "🇬🇧 English selected",
         show_alert=False,
@@ -205,7 +220,7 @@ async def language_callback_handler(call: CallbackQuery):
 @dp.callback_query(F.data.startswith("menu:"))
 async def menu_callbacks_handler(call: CallbackQuery, state: FSMContext):
     action = call.data.split(":")[1]
-    lang = get_user_language(
+    lang = await get_user_language(
         call.from_user.id,
         call.from_user.language_code,
     )
@@ -269,7 +284,7 @@ async def menu_callbacks_handler(call: CallbackQuery, state: FSMContext):
 @dp.callback_query(F.data.startswith("date:"))
 async def callback_date_handler(call: CallbackQuery, state: FSMContext):
     date_str = call.data.split(":")[1]
-    lang = get_user_language(
+    lang = await get_user_language(
         call.from_user.id,
         call.from_user.language_code,
     )
@@ -287,7 +302,7 @@ async def callback_date_handler(call: CallbackQuery, state: FSMContext):
 
 @dp.message(StateFilter(ApodStates.waiting_for_birthday))
 async def birthday_input_handler(message: Message, state: FSMContext):
-    lang = get_user_language(
+    lang = await get_user_language(
         message.from_user.id,
         message.from_user.language_code,
     )
@@ -340,7 +355,7 @@ async def birthday_input_handler(message: Message, state: FSMContext):
 
 @dp.message(StateFilter(ApodStates.waiting_for_date))
 async def date_input_handler(message: Message, state: FSMContext):
-    lang = get_user_language(
+    lang = await get_user_language(
         message.from_user.id,
         message.from_user.language_code,
     )
@@ -365,7 +380,7 @@ async def fallback_text_handler(message: Message, state: FSMContext):
         await send_apod(message, user_date)
         return
 
-    lang = get_user_language(
+    lang = await get_user_language(
         message.from_user.id,
         message.from_user.language_code,
     )
@@ -386,7 +401,7 @@ async def send_apod(
     user_id: int | None = None,
 ):
     target_user_id = user_id or (message.from_user.id if message.from_user else 0)
-    lang = get_user_language(target_user_id)
+    lang = await get_user_language(target_user_id)
 
     today = date.today()
     if apod_date < MIN_DATE:
@@ -403,21 +418,29 @@ async def send_apod(
         return
 
     status_msg = await message.answer(get_text("searching", lang))
+    started = monotonic()
+    async def record_fetch(success):
+        if message.chat.type == "private":
+            await track_apod(target_user_id, success, round((monotonic() - started) * 1000))
 
     try:
         data = await get_apod(apod_date)
     except ValueError:
+        await record_fetch(False)
         await status_msg.edit_text(get_text("not_found", lang))
         return
     except RuntimeError as e:
+        await record_fetch(False)
         logger.warning("NASA API error: %s", e)
         await status_msg.edit_text(f"⚠️ {e}")
         return
     except Exception as error:
+        await record_fetch(False)
         logger.exception("Unexpected error fetching APOD: %s", error)
         await status_msg.edit_text(get_text("api_error", lang))
         return
 
+    await record_fetch(True)
     raw_title = data.get("title", "Untitled")
     raw_explanation = data.get("explanation", "No description available.")
     translation_notice = ""
@@ -535,6 +558,11 @@ async def main():
         logger.error("BOT_TOKEN не задан в .env!")
         return
 
+    try:
+        await initialize_database()
+    except Exception:
+        logger.warning("MongoDB initialization failed; bot will still start")
+
     # Запуск web-сервера для Render / хостингов, если передан PORT
     runner = await start_web_server()
 
@@ -557,6 +585,7 @@ async def main():
         if runner:
             await runner.cleanup()
         await bot.session.close()
+        await close_database()
 
 
 if __name__ == "__main__":
